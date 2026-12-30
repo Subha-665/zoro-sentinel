@@ -1,0 +1,13 @@
+# ZORO SENTINEL — Local Development Docker Compose Override (non-HTTPS localhost)
+services:
+  backend:
+    environment:
+      ENVIRONMENT: development
+      DEBUG: "true"
+      COOKIE_SECURE: "false"
+      ENABLE_API_DOCS: "true"
+      CORS_ORIGINS: http://localhost:8080,http://127.0.0.1:8080,http://localhost:5173
+    ports:
+      - "8000:8000"
+    volumes:
+      - ml_artifacts:/app/ml_artifacts

@@ -1,0 +1,21 @@
+name: Bug Report
+description: Report a bug or unexpected behavior using synthetic non-sensitive data.
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Description
+      description: Summarize the bug clearly (do NOT include secrets, tokens, or real user data).
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to Reproduce
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: Environment (OS, Python, Node, Docker/Local)

@@ -1,0 +1,14 @@
+name: Feature Request
+description: Suggest an enhancement aligned with defensive security best practices.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Feature Description
+    validations:
+      required: true
+  - type: textarea
+    id: security
+    attributes:
+      label: Security & Privacy Considerations

@@ -1,0 +1,45 @@
+# ZORO SENTINEL — Backend Dependencies (Phases 1–6)
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+sqlalchemy>=2.0.36
+pydantic>=2.10.0
+pydantic-settings>=2.6.0
+alembic>=1.14.0
+python-dotenv>=1.0.1
+
+# Phase 2: Authentication & Security
+argon2-cffi>=23.1.0
+PyJWT>=2.10.0
+email-validator>=2.2.0
+
+# Phase 3: Login Activity Monitoring
+user-agents>=2.2.0
+
+# Phase 4: AI/ML Anomaly Detection
+scikit-learn>=1.6.1,<1.10.0
+numpy>=2.1.0
+pandas>=2.2.3
+joblib>=1.4.2
+
+# Phase 6: Real-Time Security, MFA & Encryption
+pyotp>=2.9.0
+qrcode>=8.0
+cryptography>=44.0.0
+
+# Phase 7: Optional Generative AI Analyst & PDF Reports
+google-genai>=1.0.0
+reportlab>=4.2.0
+
+# Optional Redis support for multi-worker rate limiting & WS pub/sub
+# redis>=5.2.0
+
+# Optional local GeoIP database reader (uncomment if providing a local .mmdb file)
+# geoip2>=4.8.0
+
+# Optional PostgreSQL driver (uncomment when connecting to PostgreSQL)
+# psycopg[binary]>=3.2.3
+
+# Testing & Security Auditing
+pytest>=8.3.0
+httpx>=0.28.0
+pip-audit>=2.7.0

@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="shieldBg" x1="10" y1="6" x2="54" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2D3540" />
+      <stop offset="55%" stop-color="#1A1E24" />
+      <stop offset="100%" stop-color="#121519" />
+    </linearGradient>
+    <linearGradient id="platinum" x1="14" y1="8" x2="50" y2="56" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F5F7FA" />
+      <stop offset="45%" stop-color="#D6DFE8" />
+      <stop offset="100%" stop-color="#8995A5" />
+    </linearGradient>
+  </defs>
+  <path
+    d="M32 4L54 13.5V30.8C54 44.3 44.6 54.8 32 59.5C19.4 54.8 10 44.3 10 30.8V13.5L32 4Z"
+    fill="url(#shieldBg)"
+    stroke="url(#platinum)"
+    stroke-width="2.5"
+  />
+  <path
+    d="M21 22H43L24 41H43"
+    stroke="url(#platinum)"
+    stroke-width="4"
+    stroke-linecap="square"
+    stroke-linejoin="miter"
+  />
+</svg>

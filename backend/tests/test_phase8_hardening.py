@@ -101,3 +101,34 @@ def test_redis_event_bus_graceful_fallback_when_unreachable() -> None:
     assert bus.publish(envelope={"event_id": "1", "event_type": "test"}, notify_admins=True) is False
     assert bus.should_process("ev-1") is True
     assert bus.should_process("ev-1") is False  # Deduplicated!
+
+
+def test_single_origin_spa_serving_and_api_404(tmp_path: Path) -> None:
+    (tmp_path / "assets").mkdir()
+    (tmp_path / "index.html").write_text("<!doctype html><html><body>ZORO SPA</body></html>", encoding="utf-8")
+    (tmp_path / "assets" / "app.js").write_text("console.log('ok');", encoding="utf-8")
+
+    spa_settings = Settings(
+        environment="test",
+        database_url="sqlite:///:memory:",
+        serve_frontend=True,
+        frontend_dist_dir=str(tmp_path),
+    )
+    app = create_app(custom_settings=spa_settings)
+    with TestClient(app) as c:
+        root = c.get("/")
+        assert root.status_code == 200
+        assert "ZORO SPA" in root.text
+        assert "tile.openstreetmap.org" in root.headers["Content-Security-Policy"]
+
+        route = c.get("/dashboard")
+        assert route.status_code == 200
+        assert "ZORO SPA" in route.text
+
+        asset = c.get("/assets/app.js")
+        assert asset.status_code == 200
+
+        api_404 = c.get("/api/v1/does-not-exist")
+        assert api_404.status_code == 404
+        assert "application/json" in api_404.headers["content-type"]
+

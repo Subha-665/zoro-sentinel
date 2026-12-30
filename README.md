@@ -70,7 +70,7 @@ sequenceDiagram
 | **Security** | Argon2id, HS256 JWT + SHA-256 rotating refresh tokens, CSRF double-submit + Origin validation, RBAC, optional TOTP MFA (Fernet + local SVG QR + hashed recovery codes), `TrustedHostMiddleware`, CSP, HSTS, `SecurityAuditLog` |
 | **ML Engine** | Scikit-learn `1.6.1` (`IsolationForest`), NumPy, Pandas, Joblib (origin + schema + SHA-256 + optional pinned `EXPECTED_MODEL_SHA256`), bounded `BoundedSemaphore` executor (`p50=12.22ms`, `p95=18.04ms`) |
 | **Real-Time** | Authenticated FastAPI WebSockets, persistent `SecurityAlert` & `Notification`, optional `RedisEventBus` pub/sub |
-| **AI & Reports** | Optional `google-genai` (local deterministic fallback, allowlist PII redaction, prompt-injection fencing), `reportlab` in-memory PDF generator |
+| **AI & Reports** | Optional `google-genai` (local deterministic fallback, allowlist PII redaction, prompt-injection fencing), zero-dependency pure-Python PDF 1.4 generator (no Pillow / no ReportLab) |
 | **Containers & CI** | Multi-stage non-root Dockerfiles, `docker-compose.yml`, hardened `nginx/nginx.conf`, GitHub Actions CI & Dependabot |
 
 ---
@@ -139,9 +139,10 @@ npm audit --audit-level=moderate
 ---
 
 ## Key Limitations & Disclosures
-- **Transitive Dependency Advisory:** `pillow 13.0.0` (pulled in by `reportlab 5.2.0`) carries open advisory `CVE-2026-137940` with no patched release on PyPI yet. Zero untrusted images are decoded by Pillow; monitor for upstream patches.
-- **Unverified Local Tooling:** Docker CLI is not installed on this workstation (container runtime unverified locally); Playwright/Chrome remote debugging were unavailable for automated visual E2E QA.
-- **Portfolio vs. Production:** Ready for portfolio presentation; complete [PRODUCTION_CHECKLIST.md](docs/PRODUCTION_CHECKLIST.md) (TLS, live Postgres/Redis, E2E QA, backups) before hosting real user traffic.
+- **Resolved Dependency Advisory:** Previously reported `pillow 13.0.0` (`CVE-2026-137940`, transitive dep of `reportlab 5.2.0`) was **eliminated** by switching to a built-in pure-Python PDF 1.4 generator (`backend/app/services/report_service.py`) and uninstalling both `reportlab` and `pillow`.
+- **Single-Origin Render + Neon Architecture:** Configured via root [Dockerfile](Dockerfile) and [render.yaml](render.yaml) so React SPA, FastAPI REST API, and WebSockets share one HTTPS origin (`SameSite=Lax`, `Secure`, `HttpOnly`). Render Free tier (`0.1 CPU / 512 MB RAM`) spins down after 15 min idle (~50–60s cold start, drops idle WebSockets).
+- **Automated Visual QA:** Playwright / Chrome remote debugging were unavailable locally.
+- **Portfolio vs. Production:** Ready for portfolio presentation; complete [PRODUCTION_CHECKLIST.md](docs/PRODUCTION_CHECKLIST.md) (always-on tier if persistent WebSockets are required, backups, monitoring) before hosting real user traffic.
 
 ---
 

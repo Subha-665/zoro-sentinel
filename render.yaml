@@ -1,0 +1,61 @@
+# ZORO SENTINEL — Single-Origin Render Deployment Blueprint (Option B + Neon PostgreSQL)
+# Zero paid custom domain required: React SPA, FastAPI REST API, and WebSockets share
+# one HTTPS origin so HttpOnly + SameSite=Lax + Secure cookies work across ALL browsers.
+#
+# All secrets are marked `sync: false` — enter them in the Render Dashboard manually.
+# NEVER commit real passwords, API keys, JWT secrets, or encryption keys.
+#
+# Free tier note: 0.1 CPU / 512 MB RAM, spins down after 15 min idle (~50-60s cold start,
+# drops idle WebSockets). Upgrade to Starter ($7/mo) if always-on WebSockets are needed.
+
+services:
+  - type: web
+    name: zoro-sentinel
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: ENVIRONMENT
+        value: production
+      - key: DEBUG
+        value: "false"
+      - key: SERVE_FRONTEND
+        value: "true"
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: COOKIE_SAMESITE
+        value: lax
+      - key: ENABLE_API_DOCS
+        value: "false"
+      - key: SECURITY_POLICY_MODE
+        value: MONITOR_ONLY
+      - key: AI_ANALYST_ENABLED
+        value: "false"
+      - key: GEMINI_MODEL
+        value: gemini-2.5-flash
+      - key: ML_PREDICTION_TIMEOUT_SECONDS
+        value: "5.0"
+      - key: ML_MAX_IN_FLIGHT
+        value: "4"
+      - key: TELEMETRY_RETENTION_DAYS
+        value: "90"
+      # Configure manually in Render Dashboard (never commit values):
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_SECRET_KEY
+        sync: false
+      - key: MFA_ENCRYPTION_KEY
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
+      - key: ALLOWED_HOSTS
+        sync: false
+      - key: TRUSTED_PROXIES
+        sync: false
+      - key: EXPECTED_MODEL_SHA256
+        sync: false
+      - key: REDIS_URL
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false

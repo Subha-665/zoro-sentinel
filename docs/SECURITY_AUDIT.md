@@ -19,11 +19,10 @@
 | Simulator Isolation | Admin-only, synthetic vectors stored solely in `simulation_runs` | Verified |
 | Secret Management | Zero hardcoded secrets in `backend/app` or `frontend/src`; `.env` gitignored | Verified |
 
-## 2. Unresolved Dependency Advisory (Transparent Disclosure)
-- **Package:** `pillow==13.0.0` (transitive dependency pulled in by `reportlab==5.2.0`)
-- **Advisory:** `CVE-2026-137940` (reported by `pip-audit`)
-- **Fix availability:** `13.0.0` is currently the latest release on PyPI; no upstream patched version exists yet.
-- **Exposure & Mitigation:** ZORO SENTINEL's ReportLab generator renders only internally constructed text, tables, and vector drawings — zero untrusted or user-uploaded raster images are decoded by Pillow. Track Dependabot/PyPI weekly and upgrade immediately once a patched Pillow release ships.
+## 2. Resolved Dependency Advisory (`CVE-2026-137940`)
+- **Previously reported:** `pillow==13.0.0` (transitive dependency pulled in by `reportlab==5.2.0`), `CVE-2026-137940` (`ImageMath` `DIV_I`/`MOD_I` integer overflow leading to `SIGFPE` DoS on crafted mode `"I"` TIFF images; patched in `13.1.0`, not yet on PyPI when audited).
+- **Resolution:** Replaced `reportlab` with a zero-dependency pure-Python PDF 1.4 generator (`backend/app/services/report_service.py`) preserving Titanium & Platinum header branding, KPI summary tables, colored vector risk bar chart, ML benchmark tables, pagination, and disclaimers — and **uninstalled both `reportlab` and `pillow`**.
+- **Verification:** `pip-audit -r requirements.txt` reports **`No known vulnerabilities found`** (zero suppressed findings).
 
 ## 3. Portfolio vs. Production Readiness Distinction
 - **Portfolio Release Ready:** Yes — core controls, tests, CI workflows, container configs, and honest documentation are complete.

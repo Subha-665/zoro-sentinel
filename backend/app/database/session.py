@@ -17,10 +17,20 @@ from app.core.config import Settings, get_settings
 logger = logging.getLogger("zoro_sentinel.database")
 
 
+def _normalize_database_url(url: str) -> str:
+    """Normalize Neon/Render postgres:// or postgresql:// URLs to SQLAlchemy psycopg v3."""
+    if url.startswith("postgres://"):
+        return "postgresql+psycopg://" + url[len("postgres://") :]
+    if url.startswith("postgresql://"):
+        return "postgresql+psycopg://" + url[len("postgresql://") :]
+    return url
+
+
 def build_engine(settings: Settings | None = None) -> Engine:
     """Create a SQLAlchemy engine configured for SQLite or PostgreSQL."""
     cfg = settings or get_settings()
-    url_lower = cfg.database_url.lower()
+    db_url = _normalize_database_url(cfg.database_url)
+    url_lower = db_url.lower()
     engine_kwargs: dict[str, Any] = {
         "echo": cfg.sql_echo,
         "pool_pre_ping": True,
@@ -35,7 +45,7 @@ def build_engine(settings: Settings | None = None) -> Engine:
         engine_kwargs["pool_size"] = 5
         engine_kwargs["max_overflow"] = 10
 
-    new_engine = create_engine(cfg.database_url, **engine_kwargs)
+    new_engine = create_engine(db_url, **engine_kwargs)
 
     if url_lower.startswith("sqlite"):
         @event.listens_for(new_engine, "connect")

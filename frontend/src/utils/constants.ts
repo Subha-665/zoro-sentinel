@@ -4,6 +4,8 @@ export const APP_CONFIG = {
   phase: import.meta.env.VITE_APP_PHASE || 'Phase 8',
   // Empty string uses Vite same-origin dev proxy so HttpOnly & CSRF cookies match host.
   apiBaseUrl: (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/+$/, ''),
+  // Optional explicit WebSocket origin (e.g. wss://api.yourdomain.com) for split frontend/backend hosts.
+  wsBaseUrl: (import.meta.env.VITE_WS_BASE_URL ?? '').replace(/\/+$/, ''),
 } as const;
 
 export interface RoadmapPhase {

@@ -12,6 +12,7 @@ import { useAuth } from './AuthContext';
 import { useToast } from '../components/Toast';
 import { fetchUnreadNotificationCount } from '../services/api';
 import type { ConnectionState, SecurityEventEnvelope } from '../types/realtime';
+import { APP_CONFIG } from '../utils/constants';
 
 interface WebSocketContextValue {
   connectionState: ConnectionState;
@@ -25,6 +26,9 @@ interface WebSocketContextValue {
 const WebSocketContext = createContext<WebSocketContextValue | null>(null);
 
 function buildWebSocketUrl(): string {
+  if (APP_CONFIG.wsBaseUrl) {
+    return `${APP_CONFIG.wsBaseUrl}/api/v1/ws/security`;
+  }
   const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   return `${proto}//${window.location.host}/api/v1/ws/security`;
 }

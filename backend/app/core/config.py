@@ -118,6 +118,10 @@ class Settings(BaseSettings):
     ml_max_in_flight: int = Field(default=4, ge=1, le=32)
     require_redis_in_production: bool = Field(default=False)
 
+    # Single-Origin SPA Static Serving (used on Render single-service deployment)
+    serve_frontend: bool = Field(default=False)
+    frontend_dist_dir: str = Field(default="")
+
     @field_validator("api_v1_prefix")
     @classmethod
     def normalize_prefix(cls, value: str) -> str:

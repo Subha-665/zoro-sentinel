@@ -139,5 +139,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - run: docker build -t zoro-sentinel-single:ci .
       - run: docker build -t zoro-sentinel-backend:ci ./backend
       - run: docker build -t zoro-sentinel-frontend:ci ./frontend

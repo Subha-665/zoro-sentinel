@@ -1,25 +1,16 @@
-"""Server-side ReportLab PDF security report generator with branding, tables & vector charts."""
+"""Zero-dependency pure-Python PDF 1.4 security report generator (removes ReportLab & Pillow CVE surface).
+
+Produces valid, branded, multi-page PDFs with Titanium & Platinum header banner,
+executive KPI table, colored vector bar chart, data tables, and security disclaimers
+— without decoding or depending on any C imaging library.
+"""
 
 from __future__ import annotations
 
-import io
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from reportlab.graphics.charts.barcharts import VerticalBarChart
-from reportlab.graphics.shapes import Drawing
-from reportlab.lib import colors
-from reportlab.lib.pagesizes import letter
-from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
-from reportlab.lib.units import inch
-from reportlab.platypus import (
-    Paragraph,
-    SimpleDocTemplate,
-    Spacer,
-    Table,
-    TableStyle,
-)
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
@@ -71,15 +62,6 @@ REPORT_CATALOG: list[ReportTypeInfo] = [
         admin_only=True,
     ),
 ]
-
-TITANIUM_DARK = colors.HexColor("#121519")
-TITANIUM_CARD = colors.HexColor("#242A31")
-PLATINUM = colors.HexColor("#D6DFE8")
-STEEL = colors.HexColor("#64748B")
-BORDER = colors.HexColor("#CBD5E1")
-SUCCESS = colors.HexColor("#16A34A")
-WARNING = colors.HexColor("#D97706")
-CRITICAL = colors.HexColor("#DC2626")
 
 
 def _normalize_dt(value: datetime | None, default: datetime) -> datetime:
@@ -193,269 +175,302 @@ def collect_report_data(
     }
 
 
-def _risk_bar_chart(low: int, med: int, high: int) -> Drawing:
-    drawing = Drawing(420, 145)
-    chart = VerticalBarChart()
-    chart.x = 45
-    chart.y = 25
-    chart.height = 100
-    chart.width = 330
-    chart.data = [[low, med, high]]
-    chart.categoryAxis.categoryNames = ["LOW (0-34)", "MEDIUM (35-69)", "HIGH (70-100)"]
-    chart.valueAxis.valueMin = 0
-    chart.valueAxis.valueMax = max(5, low, med, high) + 2
-    chart.bars[0].fillColor = TITANIUM_CARD
-    chart.bars[(0, 0)].fillColor = SUCCESS
-    chart.bars[(0, 1)].fillColor = WARNING
-    chart.bars[(0, 2)].fillColor = CRITICAL
-    drawing.add(chart)
-    return drawing
+def _pdf_escape(text: str) -> str:
+    """Escape text safely for PDF Type1 Helvetica strings (ASCII-safe)."""
+    cleaned = str(text).encode("latin-1", "replace").decode("latin-1")
+    return cleaned.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+
+
+class _SimplePdfBuilder:
+    """Minimal pure-Python PDF 1.4 writer supporting vector rectangles, tables, charts & pagination."""
+
+    PAGE_W = 612.0  # US Letter width in pt
+    PAGE_H = 792.0  # US Letter height in pt
+    MARGIN = 42.0
+    CONTENT_W = PAGE_W - 2 * MARGIN
+
+    def __init__(self, title: str) -> None:
+        self.title = title
+        self._pages: list[list[str]] = [[]]
+        self.y = self.PAGE_H - self.MARGIN
+
+    @property
+    def _cmds(self) -> list[str]:
+        return self._pages[-1]
+
+    def new_page(self) -> None:
+        self._pages.append([])
+        self.y = self.PAGE_H - self.MARGIN
+
+    def ensure_space(self, needed: float) -> None:
+        if self.y - needed < self.MARGIN + 22:
+            self.new_page()
+
+    def rect(self, x: float, y: float, w: float, h: float, fill: tuple[float, float, float], stroke: tuple[float, float, float] | None = None, lw: float = 0.5) -> None:
+        rf, gf, bf = fill
+        self._cmds.append(f"q {rf:.3f} {gf:.3f} {bf:.3f} rg")
+        if stroke is not None:
+            rs, gs, bs = stroke
+            self._cmds.append(f"{rs:.3f} {gs:.3f} {bs:.3f} RG {lw:.2f} w {x:.2f} {y:.2f} {w:.2f} {h:.2f} re B Q")
+        else:
+            self._cmds.append(f"{x:.2f} {y:.2f} {w:.2f} {h:.2f} re f Q")
+
+    def text(self, x: float, y: float, msg: str, *, size: float = 9.0, bold: bool = False, color: tuple[float, float, float] = (0.07, 0.08, 0.10)) -> None:
+        font = "/F2" if bold else "/F1"
+        r, g, b = color
+        self._cmds.append(f"BT {font} {size:.1f} Tf {r:.3f} {g:.3f} {b:.3f} rg 1 0 0 1 {x:.2f} {y:.2f} Tm ({_pdf_escape(msg)}) Tj ET")
+
+    def section_heading(self, label: str) -> None:
+        self.ensure_space(28)
+        self.y -= 10
+        self.text(self.MARGIN, self.y, label, size=11.5, bold=True, color=(0.071, 0.082, 0.098))
+        self.y -= 4
+        self.rect(self.MARGIN, self.y, self.CONTENT_W, 0.8, fill=(0.224, 0.255, 0.302))
+        self.y -= 10
+
+    def draw_table(self, headers: list[str], rows: list[list[str]], col_widths: list[float], *, font_size: float = 7.6, row_h: float = 15.0) -> None:
+        self.ensure_space(row_h * 2 + 6)
+        x = self.MARGIN
+        self.rect(x, self.y - row_h, sum(col_widths), row_h, fill=(0.141, 0.165, 0.192), stroke=(0.796, 0.835, 0.882))
+        cx = x
+        for h, cw in zip(headers, col_widths):
+            self.text(cx + 4, self.y - row_h + 4.5, h, size=font_size, bold=True, color=(0.839, 0.875, 0.910))
+            cx += cw
+        self.y -= row_h
+
+        for idx, row in enumerate(rows):
+            if self.y - row_h < self.MARGIN + 22:
+                self.new_page()
+            bg = (1.0, 1.0, 1.0) if idx % 2 == 0 else (0.973, 0.980, 0.988)
+            self.rect(x, self.y - row_h, sum(col_widths), row_h, fill=bg, stroke=(0.82, 0.85, 0.89))
+            cx = x
+            for cell, cw in zip(row, col_widths):
+                max_chars = max(4, int((cw - 6) / (font_size * 0.50)))
+                self.text(cx + 4, self.y - row_h + 4.5, str(cell)[:max_chars], size=font_size, color=(0.12, 0.16, 0.23))
+                cx += cw
+            self.y -= row_h
+        self.y -= 6
+
+    def draw_risk_chart(self, low: int, med: int, high: int) -> None:
+        chart_h = 92.0
+        self.ensure_space(chart_h + 24)
+        base_y = self.y - chart_h + 18.0
+        self.rect(self.MARGIN, base_y - 18, self.CONTENT_W, chart_h, fill=(0.975, 0.982, 0.990), stroke=(0.82, 0.85, 0.89))
+
+        max_val = max(5, low, med, high)
+        bar_area_h = 56.0
+        bars = [
+            ("LOW (0-34)", low, (0.086, 0.639, 0.290)),
+            ("MEDIUM (35-69)", med, (0.851, 0.467, 0.024)),
+            ("HIGH (70-100)", high, (0.863, 0.149, 0.149)),
+        ]
+        slot_w = self.CONTENT_W / 3.0
+        for i, (label, val, col) in enumerate(bars):
+            bw = 70.0
+            bx = self.MARGIN + i * slot_w + (slot_w - bw) / 2.0
+            bh = max(2.0, (val / max_val) * bar_area_h)
+            self.rect(bx, base_y, bw, bh, fill=col)
+            self.text(bx + 22, base_y + bh + 4, str(val), size=8.0, bold=True, color=col)
+            self.text(bx - 2, base_y - 12, label, size=7.2, color=(0.25, 0.30, 0.36))
+        self.y = base_y - 24
+
+    def build(self) -> bytes:
+        # Footer on every page
+        total_pages = len(self._pages)
+        for pno, cmds in enumerate(self._pages, start=1):
+            cmds.append(
+                f"BT /F1 7 Tf 0.45 0.50 0.57 rg 1 0 0 1 {self.MARGIN:.2f} 20.00 Tm "
+                f"({_pdf_escape(f'ZORO SENTINEL — Confidential Advisory Report  |  Page {pno} of {total_pages}')}) Tj ET"
+            )
+
+        # Build PDF object table: 1=Catalog, 2=Pages, 3=Font F1, 4=Font F2, 5=Info, then page+stream pairs
+        objects: list[bytes] = []
+        page_obj_ids: list[int] = []
+
+        # Reserve slots 1..5
+        objects.extend([b"", b"", b"", b"", b""])
+        for cmds in self._pages:
+            stream_data = "\n".join(cmds).encode("latin-1", "replace")
+            content_id = len(objects) + 1
+            objects.append(
+                f"<< /Length {len(stream_data)} >>\nstream\n".encode("ascii")
+                + stream_data
+                + b"\nendstream"
+            )
+            page_id = len(objects) + 1
+            page_obj_ids.append(page_id)
+            objects.append(
+                f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {self.PAGE_W:.0f} {self.PAGE_H:.0f}] "
+                f"/Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents {content_id} 0 R >>".encode("ascii")
+            )
+
+        kids = " ".join(f"{pid} 0 R" for pid in page_obj_ids)
+        objects[0] = b"<< /Type /Catalog /Pages 2 0 R >>"
+        objects[1] = f"<< /Type /Pages /Kids [{kids}] /Count {len(page_obj_ids)} >>".encode("ascii")
+        objects[2] = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"
+        objects[3] = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>"
+        objects[4] = f"<< /Title ({_pdf_escape(self.title)}) /Producer (ZORO SENTINEL Pure-Python PDF Engine) >>".encode("ascii")
+
+        out = bytearray(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
+        offsets: list[int] = [0]
+        for idx, obj in enumerate(objects, start=1):
+            offsets.append(len(out))
+            out.extend(f"{idx} 0 obj\n".encode("ascii"))
+            out.extend(obj)
+            out.extend(b"\nendobj\n")
+
+        xref_pos = len(out)
+        out.extend(f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode("ascii"))
+        for off in offsets[1:]:
+            out.extend(f"{off:010d} 00000 n \n".encode("ascii"))
+        out.extend(
+            f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R /Info 5 0 R >>\n"
+            f"startxref\n{xref_pos}\n%%EOF\n".encode("ascii")
+        )
+        return bytes(out)
 
 
 def render_pdf_bytes(data: dict[str, Any]) -> bytes:
-    """Render professional branded PDF strictly in memory (never written to public dirs)."""
-    buf = io.BytesIO()
-    doc = SimpleDocTemplate(
-        buf,
-        pagesize=letter,
-        leftMargin=0.6 * inch,
-        rightMargin=0.6 * inch,
-        topMargin=0.6 * inch,
-        bottomMargin=0.6 * inch,
-        title=f"ZORO SENTINEL — {data['title']}",
-    )
-    styles = getSampleStyleSheet()
-    title_style = ParagraphStyle(
-        "ZoroTitle", parent=styles["Heading1"], fontSize=18, textColor=TITANIUM_DARK, spaceAfter=2
-    )
-    sub_style = ParagraphStyle(
-        "ZoroSub", parent=styles["Normal"], fontSize=9.5, textColor=STEEL, spaceAfter=8
-    )
-    h2_style = ParagraphStyle(
-        "ZoroH2", parent=styles["Heading2"], fontSize=12, textColor=TITANIUM_DARK, spaceBefore=10, spaceAfter=4
-    )
-    body_style = ParagraphStyle(
-        "ZoroBody", parent=styles["Normal"], fontSize=9, textColor=colors.HexColor("#1E293B"), leading=13
-    )
+    """Render branded PDF strictly in memory with zero external imaging dependencies."""
+    pdf = _SimplePdfBuilder(f"ZORO SENTINEL — {data['title']}")
 
-    story: list[Any] = []
-    # Header Branding Banner (Exact mandatory branding — no "AI-Powered")
-    header_tbl = Table(
-        [
-            [Paragraph("<font color='#D6DFE8' size='16'><b>ZORO SENTINEL</b></font><br/>"
-                       "<font color='#94A3B8' size='9'>Unauthorized Access &amp; Login Anomaly Detector</font><br/>"
-                       "<font color='#8995A5' size='7'>DETECT &bull; DEFEND &bull; PROTECT</font>", body_style)]
-        ],
-        colWidths=[7.3 * inch],
-    )
-    header_tbl.setStyle(
-        TableStyle(
-            [
-                ("BACKGROUND", (0, 0), (-1, -1), TITANIUM_DARK),
-                ("LEFTPADDING", (0, 0), (-1, -1), 16),
-                ("RIGHTPADDING", (0, 0), (-1, -1), 16),
-                ("TOPPADDING", (0, 0), (-1, -1), 12),
-                ("BOTTOMPADDING", (0, 0), (-1, -1), 12),
-            ]
-        )
-    )
-    story.append(header_tbl)
-    story.append(Spacer(1, 10))
+    # Titanium & Platinum Branding Header Banner (exact mandatory branding — no "AI-Powered")
+    banner_h = 62.0
+    pdf.rect(pdf.MARGIN, pdf.y - banner_h, pdf.CONTENT_W, banner_h, fill=(0.071, 0.082, 0.098))
+    pdf.text(pdf.MARGIN + 16, pdf.y - 24, "ZORO SENTINEL", size=17, bold=True, color=(0.839, 0.875, 0.910))
+    pdf.text(pdf.MARGIN + 16, pdf.y - 38, "Unauthorized Access & Login Anomaly Detector", size=9.2, color=(0.580, 0.639, 0.722))
+    pdf.text(pdf.MARGIN + 16, pdf.y - 51, "DETECT  *  DEFEND  *  PROTECT", size=7.2, color=(0.537, 0.584, 0.647))
+    pdf.y -= banner_h + 18
 
-    story.append(Paragraph(data["title"], title_style))
-    story.append(
-        Paragraph(
-            f"Report ID: {data['report_id']} &nbsp;|&nbsp; "
-            f"Generated: {data['generated_at'].strftime('%Y-%m-%d %H:%M UTC')} &nbsp;|&nbsp; "
-            f"Range: {data['start_date'].strftime('%Y-%m-%d')} to {data['end_date'].strftime('%Y-%m-%d')}",
-            sub_style,
-        )
+    # Report Title & Metadata
+    pdf.text(pdf.MARGIN, pdf.y, data["title"], size=15, bold=True, color=(0.071, 0.082, 0.098))
+    pdf.y -= 14
+    meta_line = (
+        f"Report ID: {data['report_id']}   |   "
+        f"Generated: {data['generated_at'].strftime('%Y-%m-%d %H:%M UTC')}   |   "
+        f"Range: {data['start_date'].strftime('%Y-%m-%d')} to {data['end_date'].strftime('%Y-%m-%d')}"
     )
+    pdf.text(pdf.MARGIN, pdf.y, meta_line, size=7.6, color=(0.39, 0.45, 0.55))
+    pdf.y -= 10
 
-    # Executive Summary KPI Table
+    # Executive Summary Table
     m = data["metrics"]
-    story.append(Paragraph("Executive Summary", h2_style))
+    pdf.section_heading("Executive Summary")
     kpi_rows = [
-        ["Metric", "Value", "Metric", "Value"],
         ["Total Logins", str(m["total_logins"]), "Risk LOW / MED / HIGH", f"{m['risk_low']} / {m['risk_medium']} / {m['risk_high']}"],
         ["Successful Logins", str(m["successful_logins"]), "Security Alerts", str(m["total_alerts"])],
         ["Failed / Rate-Limited", str(m["failed_logins"]), "Recognized Devices", str(m["known_devices"])],
     ]
     if "total_users" in m:
         kpi_rows.append(["Total Users", str(m["total_users"]), "Active Users", str(m["active_users"])])
+    pdf.draw_table(["Metric", "Value", "Metric", "Value"], kpi_rows, [132, 132, 132, 132], font_size=8.2, row_h=17)
 
-    kpi_tbl = Table(kpi_rows, colWidths=[1.8 * inch, 1.85 * inch, 1.8 * inch, 1.85 * inch])
-    kpi_tbl.setStyle(
-        TableStyle(
-            [
-                ("BACKGROUND", (0, 0), (-1, 0), TITANIUM_CARD),
-                ("TEXTCOLOR", (0, 0), (-1, 0), PLATINUM),
-                ("FONTSIZE", (0, 0), (-1, -1), 8.5),
-                ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-                ("GRID", (0, 0), (-1, -1), 0.5, BORDER),
-                ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F8FAFC")]),
-                ("PADDING", (0, 0), (-1, -1), 6),
-            ]
-        )
-    )
-    story.append(kpi_tbl)
-    story.append(Spacer(1, 10))
+    # Risk Chart
+    pdf.section_heading("Risk Level Distribution")
+    pdf.draw_risk_chart(m["risk_low"], m["risk_medium"], m["risk_high"])
 
-    # Vector Risk Distribution Chart
-    story.append(Paragraph("Risk Level Distribution", h2_style))
-    story.append(_risk_bar_chart(m["risk_low"], m["risk_medium"], m["risk_high"]))
-    story.append(Spacer(1, 8))
-
-    # Conditional Section: ML Evaluation (clearly labeled SYNTHETIC)
+    # Conditional ML Evaluation Section (clearly labeled SYNTHETIC)
     if data["report_type"] == "ml_evaluation":
-        story.append(Paragraph("ML Model Evaluation (SYNTHETIC BENCHMARK)", h2_style))
+        pdf.section_heading("ML Model Evaluation (SYNTHETIC BENCHMARK)")
         ml_meta = data["ml_meta"]
         if ml_meta is None:
-            story.append(Paragraph("No trained ML model artifact is currently loaded.", body_style))
+            pdf.text(pdf.MARGIN, pdf.y, "No trained ML model artifact is currently loaded.", size=8.5)
+            pdf.y -= 14
         else:
             eval_sum = ml_meta.evaluation_summary or {}
             hybrid = eval_sum.get("hybrid", {})
             iso = eval_sum.get("isolation_forest", {})
             legit_unusual = eval_sum.get("legitimate_unusual_fpr", {})
-            ml_tbl = Table(
-                [
-                    ["Field", "Value"],
-                    ["Model Version", str(ml_meta.model_version)],
-                    ["Algorithm", str(ml_meta.algorithm)],
-                    ["Dataset Provenance", f"{ml_meta.dataset_provenance} ({ml_meta.training_samples} train samples — SYNTHETIC)"],
-                    ["IsoForest Accuracy / F1 / FPR", f"{iso.get('accuracy')} / {iso.get('f1')} / {iso.get('fpr')}"],
-                    ["Hybrid Accuracy / F1 / FPR", f"{hybrid.get('accuracy')} / {hybrid.get('f1')} / {hybrid.get('fpr')}"],
-                    ["Legitimate-Unusual FPR (Hybrid)", str(legit_unusual.get("hybrid", "0.1889"))],
-                ],
-                colWidths=[2.6 * inch, 4.7 * inch],
-            )
-            ml_tbl.setStyle(
-                TableStyle(
-                    [
-                        ("BACKGROUND", (0, 0), (-1, 0), TITANIUM_CARD),
-                        ("TEXTCOLOR", (0, 0), (-1, 0), PLATINUM),
-                        ("FONTSIZE", (0, 0), (-1, -1), 8.2),
-                        ("GRID", (0, 0), (-1, -1), 0.5, BORDER),
-                        ("PADDING", (0, 0), (-1, -1), 5),
-                    ]
-                )
-            )
-            story.append(ml_tbl)
-            story.append(
-                Paragraph(
-                    "<i>Disclaimer: Metrics above are measured strictly on synthetic held-out data, "
-                    "not production ground-truth attacks.</i>",
-                    body_style,
-                )
-            )
-        story.append(Spacer(1, 8))
+            ml_rows = [
+                ["Model Version", str(ml_meta.model_version)],
+                ["Algorithm", str(ml_meta.algorithm)],
+                ["Dataset Provenance", f"{ml_meta.dataset_provenance} ({ml_meta.training_samples} train — SYNTHETIC)"],
+                ["IsoForest Acc / F1 / FPR", f"{iso.get('accuracy')} / {iso.get('f1')} / {iso.get('fpr')}"],
+                ["Hybrid Acc / F1 / FPR", f"{hybrid.get('accuracy')} / {hybrid.get('f1')} / {hybrid.get('fpr')}"],
+                ["Legitimate-Unusual FPR (Hybrid)", str(legit_unusual.get("hybrid", "0.1889"))],
+            ]
+            pdf.draw_table(["Field", "Value"], ml_rows, [185, 343], font_size=8.0, row_h=16)
 
-    # Login Activity Table (bounded preview)
+    # Login Activity Table
     if data["report_type"] in ("personal_security", "login_activity", "admin_overview") and data["events"]:
-        story.append(Paragraph(f"Recent Login Activity (up to 25 rows shown)", h2_style))
-        ev_rows = [["Time (UTC)", "Status", "Browser", "OS", "Device", "Masked IP"]]
-        for ev in data["events"][:25]:
-            ev_rows.append(
-                [
-                    ev.created_at.strftime("%Y-%m-%d %H:%M"),
-                    ev.login_status,
-                    (ev.browser or "Unknown")[:18],
-                    (ev.operating_system or "Unknown")[:16],
-                    ev.device_type,
-                    mask_ip_address(ev.ip_address),
-                ]
-            )
-        ev_tbl = Table(ev_rows, colWidths=[1.35 * inch, 0.85 * inch, 1.3 * inch, 1.2 * inch, 0.9 * inch, 1.7 * inch])
-        ev_tbl.setStyle(
-            TableStyle(
-                [
-                    ("BACKGROUND", (0, 0), (-1, 0), TITANIUM_CARD),
-                    ("TEXTCOLOR", (0, 0), (-1, 0), PLATINUM),
-                    ("FONTSIZE", (0, 0), (-1, -1), 7.5),
-                    ("GRID", (0, 0), (-1, -1), 0.4, BORDER),
-                    ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F8FAFC")]),
-                    ("PADDING", (0, 0), (-1, -1), 4),
-                ]
-            )
+        pdf.section_heading("Recent Login Activity (up to 25 rows)")
+        ev_rows = [
+            [
+                ev.created_at.strftime("%Y-%m-%d %H:%M"),
+                ev.login_status,
+                (ev.browser or "Unknown")[:18],
+                (ev.operating_system or "Unknown")[:16],
+                ev.device_type,
+                mask_ip_address(ev.ip_address),
+            ]
+            for ev in data["events"][:25]
+        ]
+        pdf.draw_table(
+            ["Time (UTC)", "Status", "Browser", "OS", "Device", "Masked IP"],
+            ev_rows,
+            [92, 66, 94, 88, 62, 126],
+            font_size=7.4,
+            row_h=14.5,
         )
-        story.append(ev_tbl)
-        story.append(Spacer(1, 8))
 
     # Anomaly Assessments Table
     if data["report_type"] in ("personal_security", "anomaly_detection") and data["assessments"]:
-        story.append(Paragraph("Recent Anomaly Assessments (up to 20 rows shown)", h2_style))
-        a_rows = [["Time (UTC)", "Score", "Level", "Source", "Reason Codes"]]
-        for a in data["assessments"][:20]:
-            a_rows.append(
-                [
-                    a.created_at.strftime("%Y-%m-%d %H:%M"),
-                    f"{a.final_risk_score:.1f}",
-                    a.risk_level,
-                    a.detection_source,
-                    ", ".join((a.reason_codes or [])[:3])[:44],
-                ]
-            )
-        a_tbl = Table(a_rows, colWidths=[1.3 * inch, 0.65 * inch, 0.8 * inch, 1.25 * inch, 3.3 * inch])
-        a_tbl.setStyle(
-            TableStyle(
-                [
-                    ("BACKGROUND", (0, 0), (-1, 0), TITANIUM_CARD),
-                    ("TEXTCOLOR", (0, 0), (-1, 0), PLATINUM),
-                    ("FONTSIZE", (0, 0), (-1, -1), 7.5),
-                    ("GRID", (0, 0), (-1, -1), 0.4, BORDER),
-                    ("PADDING", (0, 0), (-1, -1), 4),
-                ]
-            )
+        pdf.section_heading("Recent Anomaly Assessments (up to 20 rows)")
+        a_rows = [
+            [
+                a.created_at.strftime("%Y-%m-%d %H:%M"),
+                f"{a.final_risk_score:.1f}",
+                a.risk_level,
+                a.detection_source,
+                ", ".join((a.reason_codes or [])[:3]),
+            ]
+            for a in data["assessments"][:20]
+        ]
+        pdf.draw_table(
+            ["Time (UTC)", "Score", "Level", "Source", "Reason Codes"],
+            a_rows,
+            [92, 46, 56, 92, 242],
+            font_size=7.4,
+            row_h=14.5,
         )
-        story.append(a_tbl)
-        story.append(Spacer(1, 8))
 
     # Alerts Table
     if data["report_type"] in ("personal_security", "security_alerts", "admin_overview") and data["alerts"]:
-        story.append(Paragraph("Security Alerts (up to 20 rows shown)", h2_style))
-        al_rows = [["Time (UTC)", "Severity", "Status", "Title"]]
-        for al in data["alerts"][:20]:
-            al_rows.append(
-                [
-                    al.created_at.strftime("%Y-%m-%d %H:%M"),
-                    al.severity.upper(),
-                    al.status.upper(),
-                    al.title[:58],
-                ]
-            )
-        al_tbl = Table(al_rows, colWidths=[1.3 * inch, 0.85 * inch, 1.0 * inch, 4.15 * inch])
-        al_tbl.setStyle(
-            TableStyle(
-                [
-                    ("BACKGROUND", (0, 0), (-1, 0), TITANIUM_CARD),
-                    ("TEXTCOLOR", (0, 0), (-1, 0), PLATINUM),
-                    ("FONTSIZE", (0, 0), (-1, -1), 7.5),
-                    ("GRID", (0, 0), (-1, -1), 0.4, BORDER),
-                    ("PADDING", (0, 0), (-1, -1), 4),
-                ]
-            )
+        pdf.section_heading("Security Alerts (up to 20 rows)")
+        al_rows = [
+            [
+                al.created_at.strftime("%Y-%m-%d %H:%M"),
+                al.severity.upper(),
+                al.status.upper(),
+                al.title,
+            ]
+            for al in data["alerts"][:20]
+        ]
+        pdf.draw_table(
+            ["Time (UTC)", "Severity", "Status", "Title"],
+            al_rows,
+            [92, 64, 72, 300],
+            font_size=7.4,
+            row_h=14.5,
         )
-        story.append(al_tbl)
 
     # Recommendations & Limitations
-    story.append(Paragraph("Security Recommendations & Model Limitations", h2_style))
-    story.append(
-        Paragraph(
-            "&bull; Enable optional TOTP MFA and store recovery codes offline.<br/>"
-            "&bull; Review active sessions regularly and revoke unrecognized sessions.<br/>"
-            "&bull; Anomaly risk scores are advisory indicators, not calibrated probabilities of compromise. "
-            "The Phase 4 hybrid model reports an 18.89% false-positive rate on legitimate unusual synthetic behavior.<br/>"
-            "&bull; Passwords, authentication tokens, cookies, MFA secrets, and recovery codes are strictly excluded from all reports.",
-            body_style,
-        )
-    )
+    pdf.section_heading("Security Recommendations & Model Limitations")
+    notes = [
+        "- Enable optional TOTP MFA and store the 10 single-use recovery codes offline.",
+        "- Review active sessions regularly and revoke unrecognized sessions immediately.",
+        "- Risk scores are advisory indicators, not calibrated probabilities of compromise.",
+        "- Phase 4 hybrid model reports an 18.89% false-positive rate on legitimate unusual synthetic behavior.",
+        "- Passwords, tokens, cookies, MFA secrets, and recovery codes are strictly excluded from all reports.",
+    ]
     if data["truncated"]:
-        story.append(
-            Paragraph("<i>Note: Underlying query exceeded row cap; newest records were included.</i>", body_style)
-        )
+        notes.append("- Note: Underlying query exceeded row cap; newest records were included.")
+    for line in notes:
+        pdf.ensure_space(13)
+        pdf.text(pdf.MARGIN, pdf.y, line, size=8.0, color=(0.20, 0.25, 0.33))
+        pdf.y -= 12
 
-    doc.build(story)
-    return buf.getvalue()
+    return pdf.build()
 
 
 def record_report_audit(

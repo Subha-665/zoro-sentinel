@@ -10,8 +10,12 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 
-from fastapi import FastAPI, Request, Response
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy.orm import sessionmaker
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
@@ -157,8 +161,20 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
         response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), payment=()"
-        if not request.url.path.startswith(("/docs", "/redoc")):
+        if request.url.path.startswith("/api/"):
             response.headers["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'none'"
+        elif not request.url.path.startswith(("/docs", "/redoc")):
+            if settings.serve_frontend:
+                response.headers["Content-Security-Policy"] = (
+                    "default-src 'self'; script-src 'self'; "
+                    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+                    "font-src 'self' https://fonts.gstatic.com data:; "
+                    "img-src 'self' data: blob: https://*.tile.openstreetmap.org; "
+                    "connect-src 'self' ws: wss:; frame-ancestors 'none'; "
+                    "base-uri 'self'; form-action 'self'"
+                )
+            else:
+                response.headers["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'none'"
         if settings.cookie_secure or settings.environment == "production":
             response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
         logger.info(
@@ -218,6 +234,38 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         )
 
     app.include_router(api_v1_router, prefix=settings.api_v1_prefix)
+
+    # Single-Origin Deployment: Serve compiled React SPA when SERVE_FRONTEND=true.
+    if settings.serve_frontend:
+        dist_dir = (
+            Path(settings.frontend_dist_dir).resolve()
+            if settings.frontend_dist_dir.strip()
+            else (Path(__file__).resolve().parents[2] / "static").resolve()
+        )
+        index_file = dist_dir / "index.html"
+        if index_file.is_file():
+            assets_dir = dist_dir / "assets"
+            if assets_dir.is_dir():
+                app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="spa-assets")
+
+            # Override JSON root with SPA index.html strictly when serving single-origin.
+            app.router.routes = [
+                r for r in app.router.routes if not (getattr(r, "path", None) == "/" and "GET" in getattr(r, "methods", set()))
+            ]
+
+            @app.get("/", include_in_schema=False)
+            async def spa_root() -> FileResponse:
+                return FileResponse(index_file)
+
+            @app.get("/{full_path:path}", include_in_schema=False)
+            async def spa_catch_all(full_path: str) -> FileResponse:
+                if full_path.startswith("api/") or full_path in ("api", "docs", "redoc", "openapi.json"):
+                    raise HTTPException(status_code=404, detail="Not Found")
+                candidate = (dist_dir / full_path).resolve()
+                if candidate.is_relative_to(dist_dir) and candidate.is_file():
+                    return FileResponse(candidate)
+                return FileResponse(index_file)
+
     return app
 
 

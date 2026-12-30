@@ -49,7 +49,7 @@ USER zoro
 # (never commits private telemetry or binary .joblib files to Git; works on ephemeral free filesystems).
 RUN python -m app.cli.generate_dataset --samples 12000 --seed 42 \
     && python -m app.cli.train_model \
-    && rm -rf /app/ml_data
+    && rm -rf /app/ml_data/*
 
 EXPOSE 10000
 

@@ -24,7 +24,7 @@ joblib>=1.4.2
 # Phase 6: Real-Time Security, MFA & Encryption
 pyotp>=2.9.0
 qrcode>=8.0
-cryptography>=44.0.0
+cryptography>=51.0.1
 
 # Phase 7: Optional Generative AI Analyst
 # (PDF reports use the built-in zero-dependency pure-Python PDF 1.4 engine —
